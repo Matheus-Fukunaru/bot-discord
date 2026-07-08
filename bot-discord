@@ -1,0 +1,152 @@
+import discord
+from discord.ext import commands
+import os
+import random
+import requests
+import asyncio
+from dotenv import load_dotenv
+
+load_dotenv()
+
+description = '''An example bot to showcase the discord.ext.commands extension
+module.'''
+
+intents = discord.Intents.default()
+
+bot = commands.Bot(command_prefix='?', description=description, intents=intents)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+IMAGES_DIR = os.path.join(BASE_DIR, 'imagens')
+
+EXTENSOES_VALIDAS = ('.png', '.jpg', '.jpeg', '.gif', '.webp')
+
+
+def listar_categorias():
+    '''Retorna a lista de subpastas (categorias) dentro de imagens'''
+    if not os.path.isdir(IMAGES_DIR):
+        return []
+    return [
+        nome for nome in os.listdir(IMAGES_DIR)
+        if os.path.isdir(os.path.join(IMAGES_DIR, nome))
+    ]
+
+
+def listar_memes(categoria: str = None):
+    '''Retorna a lista de arquivos de imagem válidos.
+    Se categoria for informada, procura só dentro dessa subpasta.
+    Se não, procura na pasta imagens toda (incluindo subpastas).'''
+    pasta_alvo = IMAGES_DIR if categoria is None else os.path.join(IMAGES_DIR, categoria)
+
+    if not os.path.isdir(pasta_alvo):
+        return []
+
+    resultado = []
+    for raiz, _, arquivos in os.walk(pasta_alvo):
+        for arquivo in arquivos:
+            if arquivo.lower().endswith(EXTENSOES_VALIDAS):
+                resultado.append(os.path.join(raiz, arquivo))
+    return resultado
+
+
+@bot.event
+async def on_ready():
+    bot.tree.clear_commands(guild=None)
+    await bot.tree.sync()
+    for guild in bot.guilds:
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+    print('------' * 10)
+    print(f'Logged in as {bot.user} (ID: {bot.user.id})')
+    print('------' * 10)
+    print(os.getcwd())
+    print(f"Memes encontrados: {await asyncio.to_thread(listar_memes)}")
+    print('Comandos de barra sincronizados.')
+
+
+@bot.tree.command(name="meme", description="Envia um meme aleatório (opcionalmente de uma categoria)")
+async def meme(interaction: discord.Interaction, categoria: str = None):
+    await interaction.response.defer()
+    try:
+        memes = await asyncio.to_thread(listar_memes, categoria)
+        print(f"[DEBUG] Categoria: {categoria} | Memes disponíveis: {memes}")
+        if not memes:
+            if categoria:
+                await interaction.followup.send(
+                    f"Nenhum meme encontrado na categoria '{categoria}'. "
+                    f"Categorias disponíveis: {', '.join(listar_categorias()) or 'nenhuma'}",
+                    ephemeral=True
+                )
+            else:
+                await interaction.followup.send("Nenhuma imagem encontrada na pasta.", ephemeral=True)
+            return
+        caminho = random.choice(memes)
+        print(f"[DEBUG] Meme sorteado: {caminho}")
+        picture = discord.File(caminho)
+        await interaction.followup.send(file=picture)
+        print("[DEBUG] Meme enviado com sucesso!")
+    except Exception as e:
+        print(f"[ERRO] Falhou ao enviar meme: {type(e).__name__}: {e}")
+        await interaction.followup.send(f"Deu erro: {e}", ephemeral=True)
+
+
+@bot.tree.command(name="categorias", description="Lista as categorias de memes disponíveis")
+async def categorias(interaction: discord.Interaction):
+    cats = listar_categorias()
+    if not cats:
+        await interaction.response.send_message("Nenhuma categoria criada ainda. Todos os memes estão em 'geral'.")
+    else:
+        lista = '\n'.join(f"- {c}" for c in cats)
+        await interaction.response.send_message(f"Categorias disponíveis:\n{lista}")
+
+
+@bot.tree.command(name="moeda", description="Joga uma moeda: cara ou coroa")
+async def moeda(interaction: discord.Interaction):
+    resultado = random.choice(["Cara! 🪙", "Coroa! 🪙"])
+    await interaction.response.send_message(resultado)
+
+
+@bot.tree.command(name="emoji", description="Envia um emoji aleatório")
+async def emoji(interaction: discord.Interaction):
+    emojis = ["😀", "😂", "😎", "🥳", "🤖", "👽", "🐸", "🦄", "🔥", "🎉",
+              "🍕", "🚀", "🌈", "😱", "🥶", "🤠", "👻", "💀", "🐵", "🐢"]
+    escolhido = random.choice(emojis)
+    await interaction.response.send_message(escolhido)
+
+
+def get_dog_image_url():
+    '''Busca a URL de uma imagem aleatória de cachorro na API random.dog'''
+    url = 'https://random.dog/woof.json'
+    res = requests.get(url)
+    data = res.json()
+    return data['url']
+
+
+@bot.tree.command(name="dog", description="Envia uma imagem aleatória de cachorro")
+async def dog(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        image_url = await asyncio.to_thread(get_dog_image_url)
+        print(f"[DEBUG] Imagem de cachorro: {image_url}")
+        await interaction.followup.send(image_url)
+    except Exception as e:
+        print(f"[ERRO] Falhou ao buscar cachorro: {type(e).__name__}: {e}")
+        await interaction.followup.send(f"Deu erro ao buscar a imagem: {e}", ephemeral=True)
+
+
+@bot.tree.command(name="ajuda", description="Mostra os comandos do bot")
+async def ajuda(interaction: discord.Interaction):
+    await interaction.response.send_message(
+        "Comandos disponíveis:\n"
+        "/meme - envia um meme aleatório (use /meme categoria:animais pra filtrar por tema)\n"
+        "/categorias - lista as categorias de memes disponíveis\n"
+        "/moeda - joga cara ou coroa\n"
+        "/emoji - envia um emoji aleatório\n"
+        "/dog - envia uma imagem aleatória de cachorro\n"
+        "/ajuda - mostra esta mensagem de ajuda"
+    )
+
+TOKEN = os.environ.get("DISCORD_TOKEN")
+if not TOKEN:
+    raise RuntimeError("Defina a variável de ambiente DISCORD_TOKEN antes de rodar o bot.")
+
+bot.run(TOKEN)
